@@ -60,7 +60,7 @@ macro_rules! gen_load {
         #[cfg(target_arch = "arm")]
         unsafe {
             core::arch::asm!(
-                "ldrb {val:w}, [{ptr}]",
+                "ldrb {val}, [{ptr}]",
                 fence!($barrier, arm),
                 ptr = in(reg) $ptr.as_ptr(),
                 val = lateout(reg) z,
@@ -97,7 +97,7 @@ macro_rules! gen_load {
         #[cfg(target_arch = "arm")]
         unsafe {
             core::arch::asm!(
-                "ldrh {val:w}, [{ptr}]",
+                "ldrh {val}, [{ptr}]",
                 fence!($barrier, arm),
                 ptr = in(reg) $ptr.as_ptr(),
                 val = lateout(reg) z,
@@ -134,7 +134,7 @@ macro_rules! gen_load {
         #[cfg(target_arch = "arm")]
         unsafe {
             core::arch::asm!(
-                "ldr {val:w}, [{ptr}]",
+                "ldr {val}, [{ptr}]",
                 fence!($barrier, arm),
                 ptr = in(reg) $ptr.as_ptr(),
                 val = lateout(reg) z,
@@ -168,11 +168,17 @@ macro_rules! gen_load {
             );
         }
 
-        #[cfg(any(target_arch = "x86", target_arch = "arm"))]
-        unsafe {
-            const { panic!("Unexpected size") }
+        #[cfg(any(target_arch = "arm", target_arch = "x86"))]
+        {
+            if $barrier {
+                z = atomic_cmp_xchg_64_seq_cst($ptr, 0, 0);
+            } else {
+                let lo = atomic_load_32_unsynchronized($ptr);
+                // SAFETY: caller guarantees `$ptr` points to a valid 8-byte aligned `u64`.
+                let hi = atomic_load_32_unsynchronized(unsafe { $ptr.byte_add(4) });
+                z = (lo as u64) | ((hi as u64) << 32);
+            }
         }
-
         return z;
     };
     ($type: ty, $ptr: ident, $barrier: tt) => {
@@ -209,7 +215,7 @@ macro_rules! gen_store {
         unsafe {
             core::arch::asm!(
                 fence!($barrier, arm),
-                "strb {val:w}, [{ptr}]",
+                "strb {val}, [{ptr}]",
                 fence!($barrier, arm),
                 ptr = in(reg) $ptr.as_ptr(),
                 val = in(reg) $val,
@@ -245,7 +251,7 @@ macro_rules! gen_store {
         unsafe {
             core::arch::asm!(
                 fence!($barrier, arm),
-                "strh {val:w}, [{ptr}]",
+                "strh {val}, [{ptr}]",
                 fence!($barrier, arm),
                 ptr = in(reg) $ptr.as_ptr(),
                 val = in(reg) $val,
@@ -281,7 +287,7 @@ macro_rules! gen_store {
         unsafe {
             core::arch::asm!(
                 fence!($barrier, arm),
-                "str {val:w}, [{ptr}]",
+                "str {val}, [{ptr}]",
                 fence!($barrier, arm),
                 ptr = in(reg) $ptr.as_ptr(),
                 val = in(reg) $val,
@@ -313,9 +319,21 @@ macro_rules! gen_store {
             );
         }
 
-        #[cfg(any(target_arch = "x86", target_arch = "arm"))]
-        unsafe {
-            const { panic!("Unexpected size") }
+        #[cfg(any(target_arch = "arm", target_arch = "x86"))]
+        {
+            if $barrier {
+                let mut old_value = atomic_load_64_unsynchronized($ptr);
+                loop {
+                    let next_value = atomic_cmp_xchg_64_seq_cst($ptr, old_value, $val);
+                    if next_value == old_value { break; }
+                    old_value = next_value;
+                }
+            } else {
+                let (lo, hi) = ($val as u32, ($val >> 32) as u32);
+                atomic_store_32_unsynchronized($ptr, lo);
+                // SAFETY: caller guarantees `$ptr` points to a valid 8-byte aligned `u64`.
+                atomic_store_32_unsynchronized(unsafe { $ptr.byte_add(4) }, hi);
+            }
         }
     };
 }
@@ -357,9 +375,9 @@ macro_rules! gen_exchange {
             core::arch::asm!(
                 "dmb sy",
                 "2:",
-                "ldrexb {res:w}, [{ptr}]",
-                "strexb {scratch:w}, {val:w}, [{ptr}]",
-                "cmp {scratch:w}, #1",
+                "ldrexb {res}, [{ptr}]",
+                "strexb {scratch}, {val}, [{ptr}]",
+                "cmp {scratch}, #1",
                 "beq 2b",
                 "dmb sy",
                 res = out(reg) res,
@@ -409,9 +427,9 @@ macro_rules! gen_exchange {
             core::arch::asm!(
                 "dmb sy",
                 "2:",
-                "ldrexh {res:w}, [{ptr}]",
-                "strexh {scratch:w}, {val:w}, [{ptr}]",
-                "cmp {scratch:w}, #1",
+                "ldrexh {res}, [{ptr}]",
+                "strexh {scratch}, {val}, [{ptr}]",
+                "cmp {scratch}, #1",
                 "beq 2b",
                 "dmb sy",
                 res = out(reg) res,
@@ -461,9 +479,9 @@ macro_rules! gen_exchange {
             core::arch::asm!(
                 "dmb sy",
                 "2:",
-                "ldrex {res:w}, [{ptr}]",
-                "strex {scratch:w}, {val:w}, [{ptr}]",
-                "cmp {scratch:w}, #1",
+                "ldrex {res}, [{ptr}]",
+                "strex {scratch}, {val}, [{ptr}]",
+                "cmp {scratch}, #1",
                 "beq 2b",
                 "dmb sy",
                 res = out(reg) res,
@@ -507,9 +525,15 @@ macro_rules! gen_exchange {
             $val = res;
         }
 
-        #[cfg(any(target_arch = "x86", target_arch = "arm"))]
-        unsafe {
-            const { panic!("Unexpected size") }
+        #[cfg(any(target_arch = "arm", target_arch = "x86"))]
+        {
+            let mut old_value = atomic_load_64_unsynchronized($ptr);
+            loop {
+                let next_value = atomic_cmp_xchg_64_seq_cst($ptr, old_value, $val);
+                if next_value == old_value { break; }
+                old_value = next_value;
+            }
+            $val = old_value;
         }
 
         return $val;
@@ -559,12 +583,12 @@ macro_rules! gen_cmpxchg {
             core::arch::asm!(
                 "dmb sy",
                 "2:",
-                "uxtb {scratch:w}, {old_val:w}",
-                "ldrexb {res:w} [{ptr}]",
-                "cmp {res:w}, {scratch:w}",
+                "uxtb {scratch}, {old_val}",
+                "ldrexb {res}, [{ptr}]",
+                "cmp {res}, {scratch}",
                 "bne 3f",
-                "strexb {scratch:w}, {new_val:w}, [{ptr}]",
-                "cmp {scratch:w}, #1",
+                "strexb {scratch}, {new_val}, [{ptr}]",
+                "cmp {scratch}, #1",
                 "beq 2b",
                 "3: dmb sy",
                 res = out(reg) res,
@@ -622,7 +646,7 @@ macro_rules! gen_cmpxchg {
                 "dmb sy",
                 "2:",
                 "uxth {scratch}, {old_val}",
-                "ldrexh {res} [{ptr}]",
+                "ldrexh {res}, [{ptr}]",
                 "cmp {res}, {scratch}",
                 "bne 3f",
                 "strexh {scratch}, {new_val}, [{ptr}]",
@@ -684,7 +708,7 @@ macro_rules! gen_cmpxchg {
                 "dmb sy",
                 "2:",
                 "mov {scratch}, {old_val}",
-                "ldrex {res} [{ptr}]",
+                "ldrex {res}, [{ptr}]",
                 "cmp {res}, {scratch}",
                 "bne 3f",
                 "strex {scratch}, {new_val}, [{ptr}]",
@@ -706,12 +730,8 @@ macro_rules! gen_cmpxchg {
     (u64, $ptr: ident, $old_val: ident, $new_val: ident) => {
         #[cfg(target_arch = "x86")]
         unsafe {
-            let [b0, b1, b2, b3, b4, b5, b6, b7] = $old_val.to_le_bytes();
-            let old_bot = u32::from_le_bytes([b0, b1, b2, b3]);
-            let old_top = u32::from_le_bytes([b4, b5, b6, b7]);
-            let [b0, b1, b2, b3, b4, b5, b6, b7] = $new_val.to_le_bytes();
-            let new_bot = u32::from_le_bytes([b0, b1, b2, b3]);
-            let new_top = u32::from_le_bytes([b4, b5, b6, b7]);
+            let (mut old_bot, mut old_top) = ($old_val as u32, ($old_val >> 32) as u32);
+            let (new_bot, new_top) = ($new_val as u32, ($new_val >> 32) as u32);
             core::arch::asm!(
                 "lock; cmpxchg8b [{ptr}]",
                 // Load old_val into EDX:EAX (high:low).
@@ -723,9 +743,7 @@ macro_rules! gen_cmpxchg {
                 in("ebx") new_bot,
                 options(nostack)
             );
-            let [b0, b1, b2, b3] = old_bot.to_le_bytes();
-            let [b4, b5, b6, b7] = old_top.to_le_bytes();
-            $old_val = u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
+            $old_val = (old_bot as u64) | ((old_top as u64) << 32);
         }
 
         #[cfg(target_arch = "x86_64")]
@@ -765,29 +783,26 @@ macro_rules! gen_cmpxchg {
 
         #[cfg(target_arch = "arm")]
         unsafe {
-            let [b0, b1, b2, b3, b4, b5, b6, b7] = $old_val.to_le_bytes();
-            let old_bot = u32::from_le_bytes([b0, b1, b2, b3]);
-            let old_top = u32::from_le_bytes([b4, b5, b6, b7]);
-            let [b0, b1, b2, b3, b4, b5, b6, b7] = $new_val.to_le_bytes();
-            let new_bot = u32::from_le_bytes([b0, b1, b2, b3]);
-            let new_top = u32::from_le_bytes([b4, b5, b6, b7]);
+            let (mut old_bot, mut old_top) = ($old_val as u32, ($old_val >> 32) as u32);
+            let (new_bot, new_top) = ($new_val as u32, ($new_val >> 32) as u32);
+
             core::arch::asm!(
                 "dmb sy",
-                "2: ldrexd r0 r1 [{ptr}]",
-                "cmp r0 {old_bot}",
-                "b.ne 3f",
-                "cmp r1 {old_top}",
-                "b.ne 3f",
-                "mov r2, {new_bot}"
-                "mov r3, {new_top}"
-                "strexd r4, r2, r3, [{ptr}]"
+                "2: ldrexd r0, r1, [{ptr}]",
+                "cmp r0, {old_bot}",
+                "bne 3f",
+                "cmp r1, {old_top}",
+                "bne 3f",
+                "mov r2, {new_bot}",
+                "mov r3, {new_top}",
+                "strexd r4, r2, r3, [{ptr}]",
                 "cmp r4, #1",
                 "beq 2b",
                 "3: dmb sy",
-                "mov {old_bot} r0",
-                "mov {old_top} r1",
-                inout(reg) old_bot,
-                inout(reg) old_top,
+                "mov {old_bot}, r0",
+                "mov {old_top}, r1",
+                old_bot = inout(reg) old_bot,
+                old_top = inout(reg) old_top,
                 ptr = in(reg) $ptr.as_ptr(),
                 new_bot = in(reg) new_bot,
                 new_top = in(reg) new_top,
@@ -798,9 +813,7 @@ macro_rules! gen_cmpxchg {
                 out("r4") _,
                 options(nostack)
             );
-            let [b0, b1, b2, b3] = old_bot.to_le_bytes();
-            let [b4, b5, b6, b7] = old_top.to_le_bytes();
-            $old_val = u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
+            $old_val = (old_bot as u64) | ((old_top as u64) << 32);
         }
 
         return $old_val;
@@ -1125,7 +1138,7 @@ macro_rules! gen_fetchop {
         return $val;
     };
     (u64, $op: tt, $ptr: ident, $val: ident) => {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        #[cfg(target_arch = "x86_64")]
         unsafe {
             if $op == "add" {
                 // The `add` operation can be optimized with XADD.
@@ -1175,9 +1188,22 @@ macro_rules! gen_fetchop {
             $val = res;
         }
 
-        #[cfg(target_arch = "arm")]
-        unsafe {
-            const { panic!("Unexpected size") }
+        #[cfg(any(target_arch = "arm", target_arch = "x86"))]
+        {
+            let mut old_value = atomic_load_64_unsynchronized($ptr);
+            loop {
+                let next_value = match $op {
+                    "add" => old_value.wrapping_add($val),
+                    "and" => old_value & $val,
+                    "or" => old_value | $val,
+                    "xor" => old_value ^ $val,
+                    _ => unreachable!(),
+                };
+                let next_value = atomic_cmp_xchg_64_seq_cst($ptr, old_value, next_value);
+                if next_value == old_value { break; }
+                old_value = next_value;
+            }
+            $val = old_value;
         }
 
         return $val;
@@ -1216,7 +1242,12 @@ pub(crate) fn atomic_load_32_seq_cst(ptr: NonNull<()>) -> u32 {
 }
 
 #[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64",))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "arm"
+))]
 pub(crate) fn atomic_load_64_seq_cst(ptr: NonNull<()>) -> u64 {
     gen_load!(u64, ptr, true);
 }
@@ -1254,7 +1285,12 @@ pub(crate) fn atomic_load_32_unsynchronized(ptr: NonNull<()>) -> u32 {
 }
 
 #[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64",))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "arm"
+))]
 pub(crate) fn atomic_load_64_unsynchronized(ptr: NonNull<()>) -> u64 {
     gen_load!(u64, ptr, false);
 }
@@ -1291,7 +1327,12 @@ pub(crate) fn atomic_store_32_seq_cst(ptr: NonNull<()>, val: u32) {
 }
 
 #[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64",))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "arm"
+))]
 pub(crate) fn atomic_store_64_seq_cst(ptr: NonNull<()>, val: u64) {
     gen_store!(u64, ptr, val, true);
 }
@@ -1329,7 +1370,12 @@ pub(crate) fn atomic_store_32_unsynchronized(ptr: NonNull<()>, val: u32) {
 }
 
 #[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64",))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "arm"
+))]
 pub(crate) fn atomic_store_64_unsynchronized(ptr: NonNull<()>, val: u64) {
     gen_store!(u64, ptr, val, false);
 }
@@ -1368,7 +1414,12 @@ pub(crate) fn atomic_exchange_32_seq_cst(ptr: NonNull<()>, mut val: u32) -> u32 
 }
 
 #[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64",))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "arm"
+))]
 pub(crate) fn atomic_exchange_64_seq_cst(ptr: NonNull<()>, mut val: u64) -> u64 {
     gen_exchange!(u64, ptr, val);
 }
@@ -1451,7 +1502,12 @@ pub(crate) fn atomic_add_32_seq_cst(ptr: NonNull<()>, mut val: u32) -> u32 {
 }
 
 #[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64",))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "arm"
+))]
 pub(crate) fn atomic_add_64_seq_cst(ptr: NonNull<()>, mut val: u64) -> u64 {
     gen_fetchop!(u64, "add", ptr, val);
 }
@@ -1490,7 +1546,12 @@ pub(crate) fn atomic_and_32_seq_cst(ptr: NonNull<()>, mut val: u32) -> u32 {
 }
 
 #[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64",))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "arm"
+))]
 pub(crate) fn atomic_and_64_seq_cst(ptr: NonNull<()>, mut val: u64) -> u64 {
     gen_fetchop!(u64, "and", ptr, val);
 }
@@ -1529,7 +1590,12 @@ pub(crate) fn atomic_or_32_seq_cst(ptr: NonNull<()>, mut val: u32) -> u32 {
 }
 
 #[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64",))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "arm"
+))]
 pub(crate) fn atomic_or_64_seq_cst(ptr: NonNull<()>, mut val: u64) -> u64 {
     gen_fetchop!(u64, "or", ptr, val);
 }
@@ -1568,7 +1634,12 @@ pub(crate) fn atomic_xor_32_seq_cst(ptr: NonNull<()>, mut val: u32) -> u32 {
 }
 
 #[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64",))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "arm"
+))]
 pub(crate) fn atomic_xor_64_seq_cst(ptr: NonNull<()>, mut val: u64) -> u64 {
     gen_fetchop!(u64, "xor", ptr, val);
 }

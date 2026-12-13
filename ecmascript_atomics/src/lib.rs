@@ -732,10 +732,6 @@ impl<'a, T: RacyStorage> RacySlice<'a, T> {
             // SAFETY: type checked.
             Some(unsafe { core::mem::transmute_copy::<Target, U>(&result) })
         } else if const { core::mem::size_of::<U>() == core::mem::size_of::<u64>() } {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            {
-                panic!("Cannot use this atomic operation on a 32-bit architecture");
-            }
             type Target = u64;
             let mut scratch = MaybeUninit::<Target>::uninit();
             // SAFETY: stack addresses are non-zero.
@@ -774,12 +770,6 @@ impl<'a, T: RacyStorage> RacySlice<'a, T> {
             let racy = Racy::<U>::from_ptr(self.ptr.as_ptr());
             racy.store(val, Ordering::Unordered);
             return Some(());
-        }
-        if const { core::mem::size_of::<U>() == core::mem::size_of::<u64>() } {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            {
-                panic!("Cannot use this atomic operation on a 32-bit architecture");
-            }
         }
         // SAFETY: checked self length, dst is proper length.
         let src = unsafe { NonNull::new_unchecked(&val as *const _ as *mut ()) };
@@ -1167,10 +1157,6 @@ impl<T: RacyStorage> Racy<'_, T> {
             // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<Target, T>(&result) }
         } else if const { core::mem::size_of::<T>() == core::mem::size_of::<u64>() } {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            {
-                panic!("Cannot use this atomic operation on a 32-bit architecture");
-            }
             type Target = u64;
             let val = // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<T, Target>(&val) };
@@ -1223,10 +1209,6 @@ impl<T: RacyStorage> Racy<'_, T> {
             // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<Target, T>(&result) }
         } else if const { core::mem::size_of::<T>() == core::mem::size_of::<u64>() } {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            {
-                panic!("Cannot use this atomic operation on a 32-bit architecture");
-            }
             type Target = u64;
             let val = // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<T, Target>(&val) };
@@ -1279,10 +1261,6 @@ impl<T: RacyStorage> Racy<'_, T> {
             // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<Target, T>(&result) }
         } else if const { core::mem::size_of::<T>() == core::mem::size_of::<u64>() } {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            {
-                panic!("Cannot use this atomic operation on a 32-bit architecture");
-            }
             type Target = u64;
             let val = // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<T, Target>(&val) };
@@ -1335,10 +1313,6 @@ impl<T: RacyStorage> Racy<'_, T> {
             // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<Target, T>(&result) }
         } else if const { core::mem::size_of::<T>() == core::mem::size_of::<u64>() } {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            {
-                panic!("Cannot use this atomic operation on a 32-bit architecture");
-            }
             type Target = u64;
             let val = // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<T, Target>(&val) };
@@ -1390,10 +1364,6 @@ impl<T: RacyStorage> Racy<'_, T> {
             // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<Target, T>(&result) }
         } else if const { core::mem::size_of::<T>() == core::mem::size_of::<u64>() } {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            {
-                panic!("Cannot use this atomic operation on a 32-bit architecture");
-            }
             type Target = u64;
             let result = if order == Ordering::SeqCst {
                 atomic_load_64_seq_cst(self.as_ptr())
@@ -1447,10 +1417,6 @@ impl<T: RacyStorage> Racy<'_, T> {
                 atomic_store_32_unsynchronized(self.as_ptr(), val)
             }
         } else if const { core::mem::size_of::<T>() == core::mem::size_of::<u64>() } {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            {
-                panic!("Cannot use this atomic operation on a 32-bit architecture");
-            }
             type Target = u64;
             let val = // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<T, Target>(&val) };
@@ -1498,10 +1464,6 @@ impl<T: RacyStorage> Racy<'_, T> {
             // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<Target, T>(&result) }
         } else if const { core::mem::size_of::<T>() == core::mem::size_of::<u64>() } {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            {
-                panic!("Cannot use this atomic operation on a 32-bit architecture");
-            }
             type Target = u64;
             let val = // SAFETY: type checked.
             unsafe { core::mem::transmute_copy::<T, Target>(&val) };
